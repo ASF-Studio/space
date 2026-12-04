@@ -43,7 +43,7 @@
   #title{font-size:18px;font-weight:700}
   .screen{width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;user-select:none}
   .screen video{width:100%;height:100%;object-fit:contain;background:#000;display:none;pointer-events:none}
-  
+
   /* طبقة منع الإيقاف + زر تفعيل الصوت */
   #videoShield{position:absolute;inset:0;z-index:2;display:none}
   #unmuteBtn{position:absolute;bottom:18px;right:18px;z-index:3;background:rgba(19,26,34,.92);border:1px solid var(--accent);color:var(--text);padding:10px 18px;border-radius:10px;font-weight:700;display:none;box-shadow:0 4px 20px rgba(0,0,0,.6)}
@@ -148,6 +148,8 @@ const myId = crypto.randomUUID();
 
 let unlocked = false;
 let state = { mode: 'none', video_url: null, title: null };
+let currentVideoUrl = null;
+let userInteracted = false;
 let localStream = null;
 const peers = new Map();
 let viewerPc = null;
@@ -159,22 +161,36 @@ const vid = $('vid');
 const shield = $('videoShield');
 const unmuteBtn = $('unmuteBtn');
 
-// منع إيقاف الفيديو بأي طريقة طالما البث شغال
 vid.addEventListener('pause', () => {
-  if (state.mode !== 'none' && vid.src) {
+  if (state.mode === 'video' && currentVideoUrl) {
     vid.play().catch(()=>{});
   }
 });
 
-// تفعيل الصوت عند الضغط على الزر أو الشاشة
+vid.addEventListener('seeking', () => {
+  if (state.mode === 'video' && currentVideoUrl && vid.paused) {
+    vid.play().catch(()=>{});
+  }
+});
+
 function enableSound(){
+  userInteracted = true;
   vid.muted = false;
   vid.volume = 1;
   vid.play().catch(()=>{});
   unmuteBtn.style.display = 'none';
 }
-unmuteBtn.onclick = enableSound;
-shield.onclick = enableSound;
+
+// أي نقرة أو لمسة في الصفحة تفعل الصوت تلقائياً
+document.addEventListener('pointerdown', () => {
+  userInteracted = true;
+  if (state.mode === 'video' && currentVideoUrl && vid.muted) {
+    enableSound();
+  }
+}, { passive: true });
+
+unmuteBtn.onclick = e => { e.stopPropagation(); enableSound(); };
+shield.onclick = e => { e.stopPropagation(); enableSound(); };
 
 async function startLockedVideo(url){
   closeViewerPc();
@@ -187,21 +203,29 @@ async function startLockedVideo(url){
   $('empty').style.display = 'none';
   shield.style.display = 'block';
 
-  if (vid.src !== url) {
+  const isSameUrl = currentVideoUrl === url && vid.getAttribute('src') === url;
+  currentVideoUrl = url;
+
+  if (!isSameUrl) {
     vid.src = url;
     vid.load();
   }
 
-  // محاولة التشغيل بالصوت مباشرة، وإذا منع المتصفح يشتغل صامت مع زر تفعيل الصوت
-  vid.muted = false;
+  // يحاول التشغيل بالصوت إذا سبق وتفاعل المستخدم أو سمح المتصفح
+  vid.muted = !userInteracted;
   vid.volume = 1;
+
   try {
     await vid.play();
-    unmuteBtn.style.display = 'none';
+    unmuteBtn.style.display = vid.muted ? 'block' : 'none';
   } catch {
     vid.muted = true;
-    await vid.play().catch(()=>{});
-    unmuteBtn.style.display = 'block';
+    try {
+      await vid.play();
+      unmuteBtn.style.display = 'block';
+    } catch {
+      unmuteBtn.style.display = 'block';
+    }
   }
 }
 
@@ -216,6 +240,7 @@ function render(){
   if (state.mode === 'video' && state.video_url) {
     startLockedVideo(state.video_url);
   } else if (state.mode === 'screen') {
+    currentVideoUrl = null;
     shield.style.display = 'block';
     vid.removeAttribute('src');
     vid.controls = false;
@@ -231,6 +256,7 @@ function render(){
       requestStream();
     }
   } else {
+    currentVideoUrl = null;
     closeViewerPc();
     shield.style.display = 'none';
     unmuteBtn.style.display = 'none';
@@ -274,10 +300,10 @@ async function viewerAnswer(m){
     vid.srcObject = e.streams[0];
     vid.style.display = 'block'; $('empty').style.display = 'none';
     shield.style.display = 'block';
-    vid.muted = false;
+    vid.muted = !userInteracted;
     try {
       await vid.play();
-      unmuteBtn.style.display = 'none';
+      unmuteBtn.style.display = vid.muted ? 'block' : 'none';
     } catch {
       vid.muted = true;
       await vid.play().catch(()=>{});
