@@ -38,11 +38,20 @@
   .row>input{flex:1;min-width:140px}
   small{color:var(--muted);font-size:12px}
 
-  /* شاشة العرض (تحت) */
+  /* شاشة العرض (تحت) — مقفولة بالكامل ضد الضغط والإيقاف */
   main{flex:1;display:flex;flex-direction:column;align-items:center;padding:20px;gap:12px}
   #title{font-size:18px;font-weight:700}
-  .screen{width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;user-select:none}
-  .screen video, .screen iframe{width:100%;height:100%;border:none;background:#000;display:none}
+  .screen{
+    width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;
+    border:1px solid var(--line);border-radius:14px;overflow:hidden;
+    position:relative;display:flex;align-items:center;justify-content:center;
+    user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+    pointer-events:none;
+  }
+  .screen video, .screen iframe{
+    width:100%;height:100%;border:none;background:#000;display:none;
+    pointer-events:none;
+  }
   .screen video{object-fit:contain}
 
   .empty{color:var(--muted);text-align:center;font-size:18px;line-height:2;padding:16px}
@@ -114,9 +123,9 @@
 <!-- ============ شاشة العرض (تحت) ============ -->
 <main>
   <div id="title"></div>
-  <div class="screen" id="screen" oncontextmenu="return false">
+  <div class="screen" id="screen">
     <video id="vid" playsinline autoplay loop disablePictureInPicture></video>
-    <iframe id="webFrame" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen></iframe>
+    <iframe id="webFrame" tabindex="-1" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen></iframe>
     <div class="empty" id="empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       لا يوجد شي معروض حالياً
@@ -161,6 +170,15 @@ let viewerPc = null;
 let wakeLock = null;
 
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast._t); toast._t=setTimeout(()=>t.style.display='none',3000); }
+
+/* منع الضغط أو السحب أو القائمة داخل شاشة العرض */
+const screenEl = $('screen');
+['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu', 'dragstart'].forEach(evt => {
+  screenEl.addEventListener(evt, e => {
+    e.preventDefault();
+    e.stopPropagation();
+  }, { passive: false });
+});
 
 /* ---------- منع الشاشة من الإطفاء حتى بدون لمس ---------- */
 async function requestWakeLock(){
@@ -211,7 +229,7 @@ function toEmbedUrl(rawUrl){
     }
 
     if (videoId) {
-      return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&loop=1&playlist=${encodeURIComponent(videoId)}&rel=0`;
+      return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&loop=1&playlist=${encodeURIComponent(videoId)}&controls=0&disablekb=1&fs=0&modestbranding=1&rel=0`;
     }
   } catch {}
 
