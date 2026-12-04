@@ -46,13 +46,10 @@
   .empty{color:var(--muted);text-align:center;font-size:18px;line-height:2}
   .empty svg{width:56px;height:56px;opacity:.5;display:block;margin:0 auto 6px}
 
-  /* نافذة الدخول */
+  /* نافذة الرمز */
   #pinModal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:10;padding:20px}
   #pinModal.show{display:flex}
-  #loginModal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:10;padding:20px}
-  #loginModal.show{display:flex}
   .modal{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px}
-  #loginErr{color:var(--danger);font-size:13px;min-height:18px}
   #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1b2633;border:1px solid var(--line);padding:10px 18px;border-radius:10px;font-size:14px;display:none;z-index:20}
 </style>
 </head>
@@ -96,7 +93,7 @@
       <div class="row">
         <button id="btnTitle">حفظ العنوان</button>
         <button class="danger" id="btnStop">إيقاف / مسح الشاشة</button>
-        <button id="btnLogout">خروج</button>
+        <button id="btnLogout">إخفاء اللوحة</button>
       </div>
     </div>
 
@@ -115,19 +112,7 @@
   </div>
 </main>
 
-<!-- ============ دخول الإدارة ============ -->
-<div id="loginModal">
-  <div class="modal">
-    <h3>دخول الإدارة</h3>
-    <input id="email" type="email" placeholder="الإيميل" dir="ltr">
-    <input id="password" type="password" placeholder="كلمة المرور" dir="ltr">
-    <div id="loginErr"></div>
-    <div class="row">
-      <button class="primary" id="btnLogin" style="flex:1">دخول</button>
-      <button id="btnCancel">إلغاء</button>
-    </div>
-  </div>
-</div>
+<!-- ============ دخول الإدارة بالرمز ============ -->
 <div id="pinModal" class="overlay">
   <div class="modal">
     <h3>أدخل الرمز</h3>
@@ -154,7 +139,6 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
 const $ = id => document.getElementById(id);
 const myId = crypto.randomUUID();
 
-let isAdmin = false;
 let unlocked = false;   // بعد إدخال الرمز
 let state = { mode: 'none', video_url: null, title: null };
 let localStream = null;           // الأدمن: ستريم الشاشة
@@ -181,7 +165,7 @@ function render(){
   } else if (state.mode === 'screen') {
     vid.removeAttribute('src');
     vid.controls = false; vid.muted = true;
-    if (isAdmin && localStream) {
+    if (unlocked && localStream) {
       vid.srcObject = localStream;
       vid.style.display = 'block'; empty.style.display = 'none';
       vid.play().catch(()=>{});
@@ -206,7 +190,7 @@ const send = payload => ch.send({ type: 'broadcast', event: 'signal', payload })
 ch.on('broadcast', { event: 'signal' }, async ({ payload: m }) => {
   try {
     // ---- جهة الأدمن ----
-    if (isAdmin && localStream) {
+    if (unlocked && localStream) {
       if (m.type === 'join') return adminOffer(m.from);
       if (m.to === myId && m.type === 'answer') {
         const pc = peers.get(m.from);
@@ -226,7 +210,7 @@ ch.on('broadcast', { event: 'signal' }, async ({ payload: m }) => {
 }).subscribe(s => { if (s === 'SUBSCRIBED') render(); });
 
 /* المشاهد يطلب الستريم */
-function requestStream(){ if (!isAdmin || !localStream) send({ type: 'join', from: myId }); }
+function requestStream(){ if (!unlocked || !localStream) send({ type: 'join', from: myId }); }
 
 async function viewerAnswer(m){
   closeViewerPc();
@@ -314,44 +298,25 @@ $('btnTitle').onclick = async () => { if (await setState({ title: $('titleInput'
 
 $('btnStop').onclick = async () => { stopScreen(); await setState({ mode:'none', video_url:null }); };
 
-/* ---------- تسجيل الدخول ---------- */
+/* ---------- دخول الإدارة بالرمز ---------- */
 $('btnAdmin').onclick = () => {
   if (!unlocked) { $('pin').value=''; $('pinErr').textContent=''; $('pinModal').classList.add('show'); $('pin').focus(); return; }
-  if (isAdmin) $('admin').classList.toggle('show'); else $('loginModal').classList.add('show');
+  $('admin').classList.toggle('show');
 };
 function submitPin(){
   if ($('pin').value !== ADMIN_PIN) { $('pinErr').textContent = 'الرمز غير صحيح'; $('pin').value=''; return; }
   unlocked = true;
   $('pinModal').classList.remove('show');
-  if (isAdmin) $('admin').classList.add('show'); else $('loginModal').classList.add('show');
+  $('admin').classList.add('show');
 }
 $('btnPin').onclick = submitPin;
 $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') submitPin(); });
 $('btnPinCancel').onclick = () => $('pinModal').classList.remove('show');
-$('btnCancel').onclick = () => $('loginModal').classList.remove('show');
 
-$('btnLogin').onclick = async () => {
-  $('loginErr').textContent = '';
-  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
-  if (error) { $('loginErr').textContent = 'بيانات الدخول غير صحيحة'; return; }
-  await checkAdmin();
-  if (!isAdmin) { $('loginErr').textContent = 'هذا الحساب ليس أدمن'; await sb.auth.signOut(); return; }
-  $('loginModal').classList.remove('show');
-  $('admin').classList.add('show');
-};
-
-$('btnLogout').onclick = async () => { unlocked = false; stopScreen(); await sb.auth.signOut(); isAdmin = false; $('admin').classList.remove('show'); render(); };
-
-async function checkAdmin(){
-  const { data: { user } } = await sb.auth.getUser();
-  if (!user) { isAdmin = false; return; }
-  const { data } = await sb.from('admins').select('user_id').eq('user_id', user.id).maybeSingle();
-  isAdmin = !!data;
-  $('admin').classList.toggle('show', isAdmin && unlocked);
-}
+$('btnLogout').onclick = () => { unlocked = false; stopScreen(); $('admin').classList.remove('show'); render(); };
 
 /* ---------- تشغيل ---------- */
-(async () => { await checkAdmin(); await loadState(); })();
+(async () => { await loadState(); })();
 </script>
 </body>
 </html>
