@@ -42,12 +42,9 @@
   main{flex:1;display:flex;flex-direction:column;align-items:center;padding:20px;gap:12px}
   #title{font-size:18px;font-weight:700}
   .screen{width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;user-select:none}
-  .screen video{width:100%;height:100%;object-fit:contain;background:#000;display:none;pointer-events:none}
+  .screen video{width:100%;height:100%;object-fit:contain;background:#000;display:none}
 
-  /* طبقة منع الإيقاف */
-  #videoShield{position:absolute;inset:0;z-index:2;display:none}
-
-  .empty{color:var(--muted);text-align:center;font-size:18px;line-height:2}
+  .empty{color:var(--muted);text-align:center;font-size:18px;line-height:2;padding:16px}
   .empty svg{width:56px;height:56px;opacity:.5;display:block;margin:0 auto 6px}
 
   /* نافذة الرمز */
@@ -107,9 +104,8 @@
 <!-- ============ شاشة العرض (تحت) ============ -->
 <main>
   <div id="title"></div>
-  <div class="screen" id="screen">
+  <div class="screen" id="screen" oncontextmenu="return false">
     <video id="vid" playsinline autoplay loop disablePictureInPicture></video>
-    <div id="videoShield" oncontextmenu="return false"></div>
     <div class="empty" id="empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       لا يوجد شي معروض حالياً
@@ -155,7 +151,7 @@ function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='blo
 
 /* ---------- حماية الفيديو من الإيقاف وتشغيله مع الصوت ---------- */
 const vid = $('vid');
-const shield = $('videoShield');
+const empty = $('empty');
 
 vid.addEventListener('pause', () => {
   if (state.mode === 'video' && currentVideoUrl) {
@@ -169,6 +165,14 @@ vid.addEventListener('seeking', () => {
   }
 });
 
+vid.addEventListener('error', () => {
+  if (state.mode === 'video' && currentVideoUrl) {
+    vid.style.display = 'none';
+    empty.style.display = 'block';
+    empty.innerHTML = 'تعذر تشغيل الفيديو — تأكد أن الصيغة MP4 (H.264) أو أن الرابط مباشر وسليم';
+  }
+});
+
 async function startLockedVideo(url){
   closeViewerPc();
   vid.srcObject = null;
@@ -179,8 +183,7 @@ async function startLockedVideo(url){
   vid.muted = false;
   vid.volume = 1;
   vid.style.display = 'block';
-  $('empty').style.display = 'none';
-  shield.style.display = 'block';
+  empty.style.display = 'none';
 
   const isSameUrl = currentVideoUrl === url && vid.getAttribute('src') === url;
   currentVideoUrl = url;
@@ -195,7 +198,6 @@ async function startLockedVideo(url){
 
 /* ---------- العرض ---------- */
 function render(){
-  const empty = $('empty');
   $('title').textContent = state.title || '';
   const hasVideo = state.mode === 'video' && typeof state.video_url === 'string' && state.video_url.trim().length > 0;
   const activeMode = hasVideo ? 'video' : (state.mode === 'screen' ? 'screen' : 'none');
@@ -207,7 +209,6 @@ function render(){
     startLockedVideo(state.video_url.trim());
   } else if (activeMode === 'screen') {
     currentVideoUrl = null;
-    shield.style.display = 'block';
     vid.removeAttribute('src');
     vid.controls = false;
     if (unlocked && localStream) {
@@ -222,7 +223,6 @@ function render(){
   } else {
     currentVideoUrl = null;
     closeViewerPc();
-    shield.style.display = 'none';
     vid.pause(); vid.removeAttribute('src'); vid.srcObject = null; vid.load();
     vid.style.display = 'none';
     empty.style.display = 'block';
@@ -261,8 +261,7 @@ async function viewerAnswer(m){
   viewerPc = new RTCPeerConnection(RTC_CONFIG);
   viewerPc.ontrack = e => {
     vid.srcObject = e.streams[0];
-    vid.style.display = 'block'; $('empty').style.display = 'none';
-    shield.style.display = 'block';
+    vid.style.display = 'block'; empty.style.display = 'none';
     vid.play().catch(()=>{});
   };
   viewerPc.onicecandidate = e => e.candidate && send({ type:'ice', from: myId, to: m.from, candidate: e.candidate });
