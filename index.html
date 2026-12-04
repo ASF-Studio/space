@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>البث المباشر</title>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#131a22; --line:#233041; --text:#e8eef5; --muted:#8a9bb0;
+    --accent:#2dd4bf; --danger:#ef4444; --live:#ef4444;
+  }
+  *{box-sizing:border-box;margin:0}
+  body{font-family:'Tajawal',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;display:flex;flex-direction:column}
+  header{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--line)}
+  header h1{font-size:20px}
+  .badge{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+  .dot{width:10px;height:10px;border-radius:50%;background:#556}
+  .live .dot{background:var(--live);box-shadow:0 0 0 0 rgba(239,68,68,.7);animation:pulse 1.5s infinite}
+  @keyframes pulse{70%{box-shadow:0 0 0 10px rgba(239,68,68,0)}100%{box-shadow:0 0 0 0 rgba(239,68,68,0)}}
+  button{font-family:inherit;cursor:pointer;border:1px solid var(--line);background:#1b2633;color:var(--text);padding:9px 16px;border-radius:8px;font-size:14px}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);color:#04201c;border-color:var(--accent);font-weight:700}
+  button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  input{font-family:inherit;background:#0e141b;border:1px solid var(--line);color:var(--text);padding:9px 12px;border-radius:8px;font-size:14px;width:100%}
+  input:focus{outline:none;border-color:var(--accent)}
+
+  /* لوحة الإدارة (فوق) */
+  #admin{display:none;background:var(--panel);border-bottom:1px solid var(--line);padding:16px 20px}
+  #admin.show{display:block}
+  .admin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .card{background:#0e141b;border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
+  .card h3{font-size:15px}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .row>input{flex:1;min-width:140px}
+  small{color:var(--muted);font-size:12px}
+
+  /* شاشة العرض (تحت) */
+  main{flex:1;display:flex;flex-direction:column;align-items:center;padding:20px;gap:12px}
+  #title{font-size:18px;font-weight:700}
+  .screen{width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center}
+  .screen video{width:100%;height:100%;object-fit:contain;background:#000;display:none}
+  .empty{color:var(--muted);text-align:center;font-size:18px;line-height:2}
+  .empty svg{width:56px;height:56px;opacity:.5;display:block;margin:0 auto 6px}
+
+  /* نافذة الدخول */
+  #loginModal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:10;padding:20px}
+  #loginModal.show{display:flex}
+  .modal{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px}
+  #loginErr{color:var(--danger);font-size:13px;min-height:18px}
+  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1b2633;border:1px solid var(--line);padding:10px 18px;border-radius:10px;font-size:14px;display:none;z-index:20}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📡 البث المباشر</h1>
+  <div style="display:flex;gap:12px;align-items:center">
+    <span class="badge" id="liveBadge"><span class="dot"></span><span id="liveText">لا يوجد بث</span></span>
+    <button id="btnAdmin">إدارة</button>
+  </div>
+</header>
+
+<!-- ============ لوحة الإدارة (فوق) ============ -->
+<section id="admin">
+  <div class="admin-grid">
+
+    <div class="card">
+      <h3>🖥️ مشاركة الشاشة</h3>
+      <small>يوصل البث لكل المشاهدين. لازم تبقي هذي الصفحة مفتوحة أثناء البث.</small>
+      <div class="row">
+        <button class="primary" id="btnShare">ابدأ مشاركة الشاشة</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>🎬 فيديو</h3>
+      <div class="row">
+        <input id="videoUrl" placeholder="رابط فيديو مباشر (mp4 / webm)" dir="ltr">
+        <button id="btnVideoUrl">تشغيل</button>
+      </div>
+      <div class="row">
+        <input id="videoFile" type="file" accept="video/*">
+        <button id="btnVideoUpload">رفع وتشغيل</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>⚙️ إعدادات</h3>
+      <input id="titleInput" placeholder="عنوان البث (اختياري)">
+      <div class="row">
+        <button id="btnTitle">حفظ العنوان</button>
+        <button class="danger" id="btnStop">إيقاف / مسح الشاشة</button>
+        <button id="btnLogout">خروج</button>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ============ شاشة العرض (تحت) ============ -->
+<main>
+  <div id="title"></div>
+  <div class="screen" id="screen">
+    <video id="vid" playsinline></video>
+    <div class="empty" id="empty">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      لا يوجد شي معروض حالياً
+    </div>
+  </div>
+</main>
+
+<!-- ============ دخول الإدارة ============ -->
+<div id="loginModal">
+  <div class="modal">
+    <h3>دخول الإدارة</h3>
+    <input id="email" type="email" placeholder="الإيميل" dir="ltr">
+    <input id="password" type="password" placeholder="كلمة المرور" dir="ltr">
+    <div id="loginErr"></div>
+    <div class="row">
+      <button class="primary" id="btnLogin" style="flex:1">دخول</button>
+      <button id="btnCancel">إلغاء</button>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* ================== الإعدادات ================== */
+const SUPABASE_URL  = 'PUT_YOUR_SUPABASE_URL';
+const SUPABASE_ANON = 'PUT_YOUR_SUPABASE_ANON_KEY';
+const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+/* ============================================== */
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
+const $ = id => document.getElementById(id);
+const myId = crypto.randomUUID();
+
+let isAdmin = false;
+let state = { mode: 'none', video_url: null, title: null };
+let localStream = null;           // الأدمن: ستريم الشاشة
+const peers = new Map();          // الأدمن: viewerId -> RTCPeerConnection
+let viewerPc = null;              // المشاهد: اتصال واحد
+
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast._t); toast._t=setTimeout(()=>t.style.display='none',3000); }
+
+/* ---------- العرض ---------- */
+function render(){
+  const vid = $('vid'), empty = $('empty');
+  $('title').textContent = state.title || '';
+  const live = state.mode !== 'none';
+  $('liveBadge').classList.toggle('live', live);
+  $('liveText').textContent = state.mode === 'screen' ? 'بث شاشة مباشر' : state.mode === 'video' ? 'فيديو' : 'لا يوجد بث';
+
+  if (state.mode === 'video' && state.video_url) {
+    closeViewerPc();
+    vid.srcObject = null;
+    vid.src = state.video_url;
+    vid.controls = true; vid.muted = true; vid.loop = true;
+    vid.style.display = 'block'; empty.style.display = 'none';
+    vid.play().catch(()=>{});
+  } else if (state.mode === 'screen') {
+    vid.removeAttribute('src');
+    vid.controls = false; vid.muted = true;
+    if (isAdmin && localStream) {
+      vid.srcObject = localStream;
+      vid.style.display = 'block'; empty.style.display = 'none';
+      vid.play().catch(()=>{});
+    } else {
+      empty.style.display = 'block';
+      empty.innerHTML = 'جاري الاتصال بالبث...';
+      requestStream();
+    }
+  } else {
+    closeViewerPc();
+    vid.pause(); vid.removeAttribute('src'); vid.srcObject = null; vid.load();
+    vid.style.display = 'none';
+    empty.style.display = 'block';
+    empty.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>لا يوجد شي معروض حالياً';
+  }
+}
+
+/* ---------- الإشارات (WebRTC signaling عبر Supabase Realtime) ---------- */
+const ch = sb.channel('live-signal', { config: { broadcast: { self: false } } });
+const send = payload => ch.send({ type: 'broadcast', event: 'signal', payload });
+
+ch.on('broadcast', { event: 'signal' }, async ({ payload: m }) => {
+  try {
+    // ---- جهة الأدمن ----
+    if (isAdmin && localStream) {
+      if (m.type === 'join') return adminOffer(m.from);
+      if (m.to === myId && m.type === 'answer') {
+        const pc = peers.get(m.from);
+        if (pc) await pc.setRemoteDescription(m.sdp);
+        return;
+      }
+      if (m.to === myId && m.type === 'ice') {
+        const pc = peers.get(m.from);
+        if (pc) await pc.addIceCandidate(m.candidate);
+        return;
+      }
+    }
+    // ---- جهة المشاهد ----
+    if (m.to === myId && m.type === 'offer') return viewerAnswer(m);
+    if (m.to === myId && m.type === 'ice' && viewerPc) await viewerPc.addIceCandidate(m.candidate);
+  } catch (e) { console.warn('signal error', e); }
+}).subscribe(s => { if (s === 'SUBSCRIBED') render(); });
+
+/* المشاهد يطلب الستريم */
+function requestStream(){ if (!isAdmin || !localStream) send({ type: 'join', from: myId }); }
+
+async function viewerAnswer(m){
+  closeViewerPc();
+  viewerPc = new RTCPeerConnection(RTC_CONFIG);
+  viewerPc.ontrack = e => {
+    const vid = $('vid');
+    vid.srcObject = e.streams[0];
+    vid.style.display = 'block'; $('empty').style.display = 'none';
+    vid.play().catch(()=>{});
+  };
+  viewerPc.onicecandidate = e => e.candidate && send({ type:'ice', from: myId, to: m.from, candidate: e.candidate });
+  await viewerPc.setRemoteDescription(m.sdp);
+  const answer = await viewerPc.createAnswer();
+  await viewerPc.setLocalDescription(answer);
+  send({ type:'answer', from: myId, to: m.from, sdp: viewerPc.localDescription });
+}
+function closeViewerPc(){ if (viewerPc){ viewerPc.close(); viewerPc = null; } }
+
+/* الأدمن يرسل عرض لكل مشاهد */
+async function adminOffer(viewerId){
+  if (peers.has(viewerId)) { peers.get(viewerId).close(); peers.delete(viewerId); }
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  peers.set(viewerId, pc);
+  localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+  pc.onicecandidate = e => e.candidate && send({ type:'ice', from: myId, to: viewerId, candidate: e.candidate });
+  pc.onconnectionstatechange = () => { if (['failed','closed','disconnected'].includes(pc.connectionState)) { pc.close(); peers.delete(viewerId); } };
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  send({ type:'offer', from: myId, to: viewerId, sdp: pc.localDescription });
+}
+
+/* ---------- تحديث الحالة ---------- */
+async function setState(patch){
+  const { error } = await sb.from('broadcast_state').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', 1);
+  if (error) toast('خطأ: ' + error.message);
+  return !error;
+}
+
+async function loadState(){
+  const { data } = await sb.from('broadcast_state').select('*').eq('id', 1).single();
+  if (data) { state = data; $('titleInput').value = data.title || ''; render(); }
+}
+
+sb.channel('state-changes')
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'broadcast_state' }, p => {
+    state = p.new; render();
+  }).subscribe();
+
+/* ---------- أزرار الأدمن ---------- */
+function stopScreen(){
+  if (localStream){ localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+  peers.forEach(pc => pc.close()); peers.clear();
+}
+
+$('btnShare').onclick = async () => {
+  try {
+    localStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+  } catch { return toast('تم إلغاء مشاركة الشاشة'); }
+  localStream.getVideoTracks()[0].onended = async () => { stopScreen(); await setState({ mode:'none' }); };
+  await setState({ mode:'screen', video_url:null });
+  state.mode = 'screen'; render();
+};
+
+$('btnVideoUrl').onclick = async () => {
+  const url = $('videoUrl').value.trim();
+  if (!url) return toast('اكتب رابط الفيديو');
+  stopScreen();
+  await setState({ mode:'video', video_url:url });
+};
+
+$('btnVideoUpload').onclick = async () => {
+  const f = $('videoFile').files[0];
+  if (!f) return toast('اختر ملف فيديو');
+  toast('جاري الرفع...');
+  const path = Date.now() + '-' + f.name.replace(/[^\w.\-]/g,'_');
+  const { error } = await sb.storage.from('broadcast-videos').upload(path, f);
+  if (error) return toast('خطأ بالرفع: ' + error.message);
+  const { data } = sb.storage.from('broadcast-videos').getPublicUrl(path);
+  stopScreen();
+  await setState({ mode:'video', video_url:data.publicUrl });
+  toast('تم');
+};
+
+$('btnTitle').onclick = async () => { if (await setState({ title: $('titleInput').value.trim() || null })) toast('تم الحفظ'); };
+
+$('btnStop').onclick = async () => { stopScreen(); await setState({ mode:'none', video_url:null }); };
+
+/* ---------- تسجيل الدخول ---------- */
+$('btnAdmin').onclick = () => { if (isAdmin) $('admin').classList.toggle('show'); else $('loginModal').classList.add('show'); };
+$('btnCancel').onclick = () => $('loginModal').classList.remove('show');
+
+$('btnLogin').onclick = async () => {
+  $('loginErr').textContent = '';
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  if (error) { $('loginErr').textContent = 'بيانات الدخول غير صحيحة'; return; }
+  await checkAdmin();
+  if (!isAdmin) { $('loginErr').textContent = 'هذا الحساب ليس أدمن'; await sb.auth.signOut(); return; }
+  $('loginModal').classList.remove('show');
+};
+
+$('btnLogout').onclick = async () => { stopScreen(); await sb.auth.signOut(); isAdmin = false; $('admin').classList.remove('show'); render(); };
+
+async function checkAdmin(){
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) { isAdmin = false; return; }
+  const { data } = await sb.from('admins').select('user_id').eq('user_id', user.id).maybeSingle();
+  isAdmin = !!data;
+  $('admin').classList.toggle('show', isAdmin);
+  $('btnAdmin').textContent = isAdmin ? 'لوحة الإدارة' : 'إدارة';
+}
+
+/* ---------- تشغيل ---------- */
+(async () => { await checkAdmin(); await loadState(); })();
+</script>
+</body>
+</html>
