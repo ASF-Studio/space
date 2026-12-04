@@ -44,9 +44,8 @@
   .screen{width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;user-select:none}
   .screen video{width:100%;height:100%;object-fit:contain;background:#000;display:none;pointer-events:none}
 
-  /* طبقة منع الإيقاف + زر تفعيل الصوت */
+  /* طبقة منع الإيقاف */
   #videoShield{position:absolute;inset:0;z-index:2;display:none}
-  #unmuteBtn{position:absolute;bottom:18px;right:18px;z-index:3;background:rgba(19,26,34,.92);border:1px solid var(--accent);color:var(--text);padding:10px 18px;border-radius:10px;font-weight:700;display:none;box-shadow:0 4px 20px rgba(0,0,0,.6)}
 
   .empty{color:var(--muted);text-align:center;font-size:18px;line-height:2}
   .empty svg{width:56px;height:56px;opacity:.5;display:block;margin:0 auto 6px}
@@ -111,7 +110,6 @@
   <div class="screen" id="screen">
     <video id="vid" playsinline autoplay loop disablePictureInPicture></video>
     <div id="videoShield" oncontextmenu="return false"></div>
-    <button id="unmuteBtn">🔊 اضغط لتفعيل الصوت</button>
     <div class="empty" id="empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       لا يوجد شي معروض حالياً
@@ -149,17 +147,15 @@ const myId = crypto.randomUUID();
 let unlocked = false;
 let state = { mode: 'none', video_url: null, title: null };
 let currentVideoUrl = null;
-let userInteracted = false;
 let localStream = null;
 const peers = new Map();
 let viewerPc = null;
 
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast._t); toast._t=setTimeout(()=>t.style.display='none',3000); }
 
-/* ---------- حماية الفيديو من الإيقاف وتشغيل الصوت ---------- */
+/* ---------- حماية الفيديو من الإيقاف وتشغيله مع الصوت ---------- */
 const vid = $('vid');
 const shield = $('videoShield');
-const unmuteBtn = $('unmuteBtn');
 
 vid.addEventListener('pause', () => {
   if (state.mode === 'video' && currentVideoUrl) {
@@ -173,25 +169,6 @@ vid.addEventListener('seeking', () => {
   }
 });
 
-function enableSound(){
-  userInteracted = true;
-  vid.muted = false;
-  vid.volume = 1;
-  vid.play().catch(()=>{});
-  unmuteBtn.style.display = 'none';
-}
-
-// أي نقرة أو لمسة في الصفحة تفعل الصوت تلقائياً
-document.addEventListener('pointerdown', () => {
-  userInteracted = true;
-  if (state.mode === 'video' && currentVideoUrl && vid.muted) {
-    enableSound();
-  }
-}, { passive: true });
-
-unmuteBtn.onclick = e => { e.stopPropagation(); enableSound(); };
-shield.onclick = e => { e.stopPropagation(); enableSound(); };
-
 async function startLockedVideo(url){
   closeViewerPc();
   vid.srcObject = null;
@@ -199,6 +176,8 @@ async function startLockedVideo(url){
   vid.loop = true;
   vid.autoplay = true;
   vid.playsInline = true;
+  vid.muted = false;
+  vid.volume = 1;
   vid.style.display = 'block';
   $('empty').style.display = 'none';
   shield.style.display = 'block';
@@ -211,44 +190,29 @@ async function startLockedVideo(url){
     vid.load();
   }
 
-  // يحاول التشغيل بالصوت إذا سبق وتفاعل المستخدم أو سمح المتصفح
-  vid.muted = !userInteracted;
-  vid.volume = 1;
-
-  try {
-    await vid.play();
-    unmuteBtn.style.display = vid.muted ? 'block' : 'none';
-  } catch {
-    vid.muted = true;
-    try {
-      await vid.play();
-      unmuteBtn.style.display = 'block';
-    } catch {
-      unmuteBtn.style.display = 'block';
-    }
-  }
+  vid.play().catch(()=>{});
 }
 
 /* ---------- العرض ---------- */
 function render(){
   const empty = $('empty');
   $('title').textContent = state.title || '';
-  const live = state.mode !== 'none';
-  $('liveBadge').classList.toggle('live', live);
-  $('liveText').textContent = state.mode === 'screen' ? 'بث شاشة مباشر' : state.mode === 'video' ? 'فيديو' : 'لا يوجد بث';
+  const hasVideo = state.mode === 'video' && typeof state.video_url === 'string' && state.video_url.trim().length > 0;
+  const activeMode = hasVideo ? 'video' : (state.mode === 'screen' ? 'screen' : 'none');
 
-  if (state.mode === 'video' && state.video_url) {
-    startLockedVideo(state.video_url);
-  } else if (state.mode === 'screen') {
+  $('liveBadge').classList.toggle('live', activeMode !== 'none');
+  $('liveText').textContent = activeMode === 'screen' ? 'بث شاشة مباشر' : activeMode === 'video' ? 'فيديو' : 'لا يوجد بث';
+
+  if (activeMode === 'video') {
+    startLockedVideo(state.video_url.trim());
+  } else if (activeMode === 'screen') {
     currentVideoUrl = null;
     shield.style.display = 'block';
     vid.removeAttribute('src');
     vid.controls = false;
     if (unlocked && localStream) {
       vid.srcObject = localStream;
-      vid.muted = true;
       vid.style.display = 'block'; empty.style.display = 'none';
-      unmuteBtn.style.display = 'none';
       vid.play().catch(()=>{});
     } else {
       empty.style.display = 'block';
@@ -259,7 +223,6 @@ function render(){
     currentVideoUrl = null;
     closeViewerPc();
     shield.style.display = 'none';
-    unmuteBtn.style.display = 'none';
     vid.pause(); vid.removeAttribute('src'); vid.srcObject = null; vid.load();
     vid.style.display = 'none';
     empty.style.display = 'block';
@@ -296,19 +259,11 @@ function requestStream(){ if (!unlocked || !localStream) send({ type: 'join', fr
 async function viewerAnswer(m){
   closeViewerPc();
   viewerPc = new RTCPeerConnection(RTC_CONFIG);
-  viewerPc.ontrack = async e => {
+  viewerPc.ontrack = e => {
     vid.srcObject = e.streams[0];
     vid.style.display = 'block'; $('empty').style.display = 'none';
     shield.style.display = 'block';
-    vid.muted = !userInteracted;
-    try {
-      await vid.play();
-      unmuteBtn.style.display = vid.muted ? 'block' : 'none';
-    } catch {
-      vid.muted = true;
-      await vid.play().catch(()=>{});
-      unmuteBtn.style.display = 'block';
-    }
+    vid.play().catch(()=>{});
   };
   viewerPc.onicecandidate = e => e.candidate && send({ type:'ice', from: myId, to: m.from, candidate: e.candidate });
   await viewerPc.setRemoteDescription(m.sdp);
@@ -344,7 +299,7 @@ async function loadState(){
 
 sb.channel('state-changes')
   .on('postgres_changes', { event: '*', schema: 'public', table: 'broadcast_state' }, p => {
-    state = p.new; render();
+    if (p.new) { state = p.new; render(); }
   }).subscribe();
 
 /* ---------- أزرار الأدمن ---------- */
@@ -359,7 +314,7 @@ $('btnShare').onclick = async () => {
   } catch { return toast('تم إلغاء مشاركة الشاشة'); }
   localStream.getVideoTracks()[0].onended = async () => { stopScreen(); await setState({ mode:'none' }); };
   await setState({ mode:'screen', video_url:null });
-  state.mode = 'screen'; render();
+  state.mode = 'screen'; state.video_url = null; render();
 };
 
 $('btnVideoUrl').onclick = async () => {
