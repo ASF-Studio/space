@@ -42,7 +42,8 @@
   main{flex:1;display:flex;flex-direction:column;align-items:center;padding:20px;gap:12px}
   #title{font-size:18px;font-weight:700}
   .screen{width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;user-select:none}
-  .screen video{width:100%;height:100%;object-fit:contain;background:#000;display:none}
+  .screen video, .screen iframe{width:100%;height:100%;border:none;background:#000;display:none}
+  .screen video{object-fit:contain}
 
   .empty{color:var(--muted);text-align:center;font-size:18px;line-height:2;padding:16px}
   .empty svg{width:56px;height:56px;opacity:.5;display:block;margin:0 auto 6px}
@@ -89,6 +90,15 @@
     </div>
 
     <div class="card">
+      <h3>▶️ رابط يوتيوب / صفحة</h3>
+      <small>الصق رابط مقطع يوتيوب مباشرة أو أي رابط تضمين.</small>
+      <div class="row">
+        <input id="htmlUrl" placeholder="https://www.youtube.com/watch?v=..." dir="ltr">
+        <button class="primary" id="btnHtmlUrl">عرض الرابط</button>
+      </div>
+    </div>
+
+    <div class="card">
       <h3>⚙️ إعدادات</h3>
       <input id="titleInput" placeholder="عنوان البث (اختياري)">
       <div class="row">
@@ -106,6 +116,7 @@
   <div id="title"></div>
   <div class="screen" id="screen" oncontextmenu="return false">
     <video id="vid" playsinline autoplay loop disablePictureInPicture></video>
+    <iframe id="webFrame" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen></iframe>
     <div class="empty" id="empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       لا يوجد شي معروض حالياً
@@ -143,15 +154,98 @@ const myId = crypto.randomUUID();
 let unlocked = false;
 let state = { mode: 'none', video_url: null, title: null };
 let currentVideoUrl = null;
+let currentFrameUrl = null;
 let localStream = null;
 const peers = new Map();
 let viewerPc = null;
+let wakeLock = null;
 
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast._t); toast._t=setTimeout(()=>t.style.display='none',3000); }
 
-/* ---------- حماية الفيديو من الإيقاف وتشغيله مع الصوت ---------- */
+/* ---------- منع الشاشة من الإطفاء حتى بدون لمس ---------- */
+async function requestWakeLock(){
+  try {
+    if ('wakeLock' in navigator && (!wakeLock || wakeLock.released)) {
+      wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch {}
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    requestWakeLock();
+    if (state.mode === 'video' && currentVideoUrl) {
+      vid.play().catch(()=>{});
+    }
+  }
+});
+
+['click', 'touchstart', 'keydown'].forEach(evt => {
+  document.addEventListener(evt, () => {
+    requestWakeLock();
+  }, { passive: true });
+});
+
+/* ---------- تحويل روابط يوتيوب إلى رابط تضمين ---------- */
+function toEmbedUrl(rawUrl){
+  const u = rawUrl.trim();
+  if (!u) return '';
+  const full = /^https?:\/\//i.test(u) ? u : 'https://' + u;
+
+  try {
+    const parsed = new URL(full);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    let videoId = '';
+
+    if (host === 'youtu.be') {
+      videoId = parsed.pathname.split('/').filter(Boolean)[0] || '';
+    } else if (host === 'youtube.com' || host === 'm.youtube.com') {
+      if (parsed.pathname === '/watch') {
+        videoId = parsed.searchParams.get('v') || '';
+      } else {
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        if (['embed', 'shorts', 'live', 'v'].includes(parts[0])) {
+          videoId = parts[1] || '';
+        }
+      }
+    }
+
+    if (videoId) {
+      return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&loop=1&playlist=${encodeURIComponent(videoId)}&rel=0`;
+    }
+  } catch {}
+
+  return full;
+}
+
+/* ---------- حماية الفيديو من الإيقاف وتشغيله بالصوت دائماً ---------- */
 const vid = $('vid');
+const webFrame = $('webFrame');
 const empty = $('empty');
+
+function forceAudioAndPlay(){
+  if (state.mode === 'none' || state.mode === 'html') return;
+  vid.muted = false;
+  vid.defaultMuted = false;
+  vid.removeAttribute('muted');
+  vid.volume = 1;
+  vid.play().catch(async () => {
+    vid.muted = true;
+    await vid.play().catch(()=>{});
+  });
+}
+
+['click', 'touchstart', 'keydown'].forEach(evt => {
+  document.addEventListener(evt, () => {
+    if (state.mode === 'video' || state.mode === 'screen') {
+      vid.muted = false;
+      vid.defaultMuted = false;
+      vid.removeAttribute('muted');
+      vid.volume = 1;
+      vid.play().catch(()=>{});
+    }
+  }, { passive: true });
+});
 
 vid.addEventListener('pause', () => {
   if (state.mode === 'video' && currentVideoUrl) {
@@ -165,6 +259,12 @@ vid.addEventListener('seeking', () => {
   }
 });
 
+vid.addEventListener('volumechange', () => {
+  if (state.mode === 'video' && currentVideoUrl && vid.volume < 1) {
+    vid.volume = 1;
+  }
+});
+
 vid.addEventListener('error', () => {
   if (state.mode === 'video' && currentVideoUrl) {
     vid.style.display = 'none';
@@ -173,15 +273,29 @@ vid.addEventListener('error', () => {
   }
 });
 
+function hideFrame(){
+  currentFrameUrl = null;
+  webFrame.style.display = 'none';
+  webFrame.removeAttribute('src');
+}
+
+function hideVideo(){
+  currentVideoUrl = null;
+  vid.pause();
+  vid.removeAttribute('src');
+  vid.srcObject = null;
+  vid.load();
+  vid.style.display = 'none';
+}
+
 async function startLockedVideo(url){
   closeViewerPc();
+  hideFrame();
   vid.srcObject = null;
   vid.controls = false;
   vid.loop = true;
   vid.autoplay = true;
   vid.playsInline = true;
-  vid.muted = false;
-  vid.volume = 1;
   vid.style.display = 'block';
   empty.style.display = 'none';
 
@@ -193,26 +307,50 @@ async function startLockedVideo(url){
     vid.load();
   }
 
-  vid.play().catch(()=>{});
+  forceAudioAndPlay();
+}
+
+function showHtmlUrl(rawUrl){
+  const url = toEmbedUrl(rawUrl);
+  closeViewerPc();
+  hideVideo();
+  empty.style.display = 'none';
+  webFrame.style.display = 'block';
+  if (currentFrameUrl !== url || webFrame.getAttribute('src') !== url) {
+    currentFrameUrl = url;
+    webFrame.src = url;
+  }
 }
 
 /* ---------- العرض ---------- */
 function render(){
   $('title').textContent = state.title || '';
-  const hasVideo = state.mode === 'video' && typeof state.video_url === 'string' && state.video_url.trim().length > 0;
-  const activeMode = hasVideo ? 'video' : (state.mode === 'screen' ? 'screen' : 'none');
+  const urlVal = typeof state.video_url === 'string' ? state.video_url.trim() : '';
+  const hasUrl = urlVal.length > 0;
+
+  let activeMode = 'none';
+  if (state.mode === 'video' && hasUrl) activeMode = 'video';
+  else if (state.mode === 'html' && hasUrl) activeMode = 'html';
+  else if (state.mode === 'screen') activeMode = 'screen';
 
   $('liveBadge').classList.toggle('live', activeMode !== 'none');
-  $('liveText').textContent = activeMode === 'screen' ? 'بث شاشة مباشر' : activeMode === 'video' ? 'فيديو' : 'لا يوجد بث';
+  $('liveText').textContent =
+    activeMode === 'screen' ? 'بث شاشة مباشر' :
+    activeMode === 'video'  ? 'فيديو' :
+    activeMode === 'html'   ? 'عرض مقطع / صفحة' : 'لا يوجد بث';
 
   if (activeMode === 'video') {
-    startLockedVideo(state.video_url.trim());
+    startLockedVideo(urlVal);
+  } else if (activeMode === 'html') {
+    showHtmlUrl(urlVal);
   } else if (activeMode === 'screen') {
+    hideFrame();
     currentVideoUrl = null;
     vid.removeAttribute('src');
     vid.controls = false;
     if (unlocked && localStream) {
       vid.srcObject = localStream;
+      vid.muted = true;
       vid.style.display = 'block'; empty.style.display = 'none';
       vid.play().catch(()=>{});
     } else {
@@ -221,10 +359,9 @@ function render(){
       requestStream();
     }
   } else {
-    currentVideoUrl = null;
     closeViewerPc();
-    vid.pause(); vid.removeAttribute('src'); vid.srcObject = null; vid.load();
-    vid.style.display = 'none';
+    hideFrame();
+    hideVideo();
     empty.style.display = 'block';
     empty.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>لا يوجد شي معروض حالياً';
   }
@@ -258,11 +395,12 @@ function requestStream(){ if (!unlocked || !localStream) send({ type: 'join', fr
 
 async function viewerAnswer(m){
   closeViewerPc();
+  hideFrame();
   viewerPc = new RTCPeerConnection(RTC_CONFIG);
   viewerPc.ontrack = e => {
     vid.srcObject = e.streams[0];
     vid.style.display = 'block'; empty.style.display = 'none';
-    vid.play().catch(()=>{});
+    forceAudioAndPlay();
   };
   viewerPc.onicecandidate = e => e.candidate && send({ type:'ice', from: myId, to: m.from, candidate: e.candidate });
   await viewerPc.setRemoteDescription(m.sdp);
@@ -307,7 +445,14 @@ function stopScreen(){
   peers.forEach(pc => pc.close()); peers.clear();
 }
 
+function normalizeUrl(raw){
+  const u = raw.trim();
+  if (!u) return '';
+  return /^https?:\/\//i.test(u) ? u : 'https://' + u;
+}
+
 $('btnShare').onclick = async () => {
+  requestWakeLock();
   try {
     localStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
   } catch { return toast('تم إلغاء مشاركة الشاشة'); }
@@ -317,7 +462,8 @@ $('btnShare').onclick = async () => {
 };
 
 $('btnVideoUrl').onclick = async () => {
-  const url = $('videoUrl').value.trim();
+  requestWakeLock();
+  const url = normalizeUrl($('videoUrl').value);
   if (!url) return toast('اكتب رابط الفيديو');
   stopScreen();
   if (await setState({ mode:'video', video_url:url })) {
@@ -327,6 +473,7 @@ $('btnVideoUrl').onclick = async () => {
 };
 
 $('btnVideoUpload').onclick = async () => {
+  requestWakeLock();
   const f = $('videoFile').files[0];
   if (!f) return toast('اختر ملف فيديو');
   toast('جاري الرفع...');
@@ -339,6 +486,17 @@ $('btnVideoUpload').onclick = async () => {
     state.mode = 'video'; state.video_url = data.publicUrl;
     render();
     toast('تم التشغيل');
+  }
+};
+
+$('btnHtmlUrl').onclick = async () => {
+  requestWakeLock();
+  const url = normalizeUrl($('htmlUrl').value);
+  if (!url) return toast('اكتب رابط المقطع أو الصفحة');
+  stopScreen();
+  if (await setState({ mode:'html', video_url:url })) {
+    state.mode = 'html'; state.video_url = url;
+    render();
   }
 };
 
@@ -370,7 +528,7 @@ $('btnPinCancel').onclick = () => $('pinModal').classList.remove('show');
 $('btnLogout').onclick = () => { unlocked = false; stopScreen(); $('admin').classList.remove('show'); render(); };
 
 /* ---------- تشغيل ---------- */
-(async () => { await loadState(); })();
+(async () => { requestWakeLock(); await loadState(); })();
 </script>
 </body>
 </html>
