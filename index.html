@@ -41,8 +41,13 @@
   /* شاشة العرض (تحت) */
   main{flex:1;display:flex;flex-direction:column;align-items:center;padding:20px;gap:12px}
   #title{font-size:18px;font-weight:700}
-  .screen{width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center}
-  .screen video{width:100%;height:100%;object-fit:contain;background:#000;display:none}
+  .screen{width:100%;max-width:1100px;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;user-select:none}
+  .screen video{width:100%;height:100%;object-fit:contain;background:#000;display:none;pointer-events:none}
+  
+  /* طبقة منع الإيقاف + زر تفعيل الصوت */
+  #videoShield{position:absolute;inset:0;z-index:2;display:none}
+  #unmuteBtn{position:absolute;bottom:18px;right:18px;z-index:3;background:rgba(19,26,34,.92);border:1px solid var(--accent);color:var(--text);padding:10px 18px;border-radius:10px;font-weight:700;display:none;box-shadow:0 4px 20px rgba(0,0,0,.6)}
+
   .empty{color:var(--muted);text-align:center;font-size:18px;line-height:2}
   .empty svg{width:56px;height:56px;opacity:.5;display:block;margin:0 auto 6px}
 
@@ -104,7 +109,9 @@
 <main>
   <div id="title"></div>
   <div class="screen" id="screen">
-    <video id="vid" playsinline></video>
+    <video id="vid" playsinline autoplay loop disablePictureInPicture></video>
+    <div id="videoShield" oncontextmenu="return false"></div>
+    <button id="unmuteBtn">🔊 اضغط لتفعيل الصوت</button>
     <div class="empty" id="empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       لا يوجد شي معروض حالياً
@@ -139,35 +146,84 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
 const $ = id => document.getElementById(id);
 const myId = crypto.randomUUID();
 
-let unlocked = false;   // بعد إدخال الرمز
+let unlocked = false;
 let state = { mode: 'none', video_url: null, title: null };
-let localStream = null;           // الأدمن: ستريم الشاشة
-const peers = new Map();          // الأدمن: viewerId -> RTCPeerConnection
-let viewerPc = null;              // المشاهد: اتصال واحد
+let localStream = null;
+const peers = new Map();
+let viewerPc = null;
 
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toast._t); toast._t=setTimeout(()=>t.style.display='none',3000); }
 
+/* ---------- حماية الفيديو من الإيقاف وتشغيل الصوت ---------- */
+const vid = $('vid');
+const shield = $('videoShield');
+const unmuteBtn = $('unmuteBtn');
+
+// منع إيقاف الفيديو بأي طريقة طالما البث شغال
+vid.addEventListener('pause', () => {
+  if (state.mode !== 'none' && vid.src) {
+    vid.play().catch(()=>{});
+  }
+});
+
+// تفعيل الصوت عند الضغط على الزر أو الشاشة
+function enableSound(){
+  vid.muted = false;
+  vid.volume = 1;
+  vid.play().catch(()=>{});
+  unmuteBtn.style.display = 'none';
+}
+unmuteBtn.onclick = enableSound;
+shield.onclick = enableSound;
+
+async function startLockedVideo(url){
+  closeViewerPc();
+  vid.srcObject = null;
+  vid.controls = false;
+  vid.loop = true;
+  vid.autoplay = true;
+  vid.playsInline = true;
+  vid.style.display = 'block';
+  $('empty').style.display = 'none';
+  shield.style.display = 'block';
+
+  if (vid.src !== url) {
+    vid.src = url;
+    vid.load();
+  }
+
+  // محاولة التشغيل بالصوت مباشرة، وإذا منع المتصفح يشتغل صامت مع زر تفعيل الصوت
+  vid.muted = false;
+  vid.volume = 1;
+  try {
+    await vid.play();
+    unmuteBtn.style.display = 'none';
+  } catch {
+    vid.muted = true;
+    await vid.play().catch(()=>{});
+    unmuteBtn.style.display = 'block';
+  }
+}
+
 /* ---------- العرض ---------- */
 function render(){
-  const vid = $('vid'), empty = $('empty');
+  const empty = $('empty');
   $('title').textContent = state.title || '';
   const live = state.mode !== 'none';
   $('liveBadge').classList.toggle('live', live);
   $('liveText').textContent = state.mode === 'screen' ? 'بث شاشة مباشر' : state.mode === 'video' ? 'فيديو' : 'لا يوجد بث';
 
   if (state.mode === 'video' && state.video_url) {
-    closeViewerPc();
-    vid.srcObject = null;
-    vid.src = state.video_url;
-    vid.controls = true; vid.muted = true; vid.loop = true;
-    vid.style.display = 'block'; empty.style.display = 'none';
-    vid.play().catch(()=>{});
+    startLockedVideo(state.video_url);
   } else if (state.mode === 'screen') {
+    shield.style.display = 'block';
     vid.removeAttribute('src');
-    vid.controls = false; vid.muted = true;
+    vid.controls = false;
     if (unlocked && localStream) {
       vid.srcObject = localStream;
+      vid.muted = true;
       vid.style.display = 'block'; empty.style.display = 'none';
+      unmuteBtn.style.display = 'none';
       vid.play().catch(()=>{});
     } else {
       empty.style.display = 'block';
@@ -176,6 +232,8 @@ function render(){
     }
   } else {
     closeViewerPc();
+    shield.style.display = 'none';
+    unmuteBtn.style.display = 'none';
     vid.pause(); vid.removeAttribute('src'); vid.srcObject = null; vid.load();
     vid.style.display = 'none';
     empty.style.display = 'block';
@@ -189,7 +247,6 @@ const send = payload => ch.send({ type: 'broadcast', event: 'signal', payload })
 
 ch.on('broadcast', { event: 'signal' }, async ({ payload: m }) => {
   try {
-    // ---- جهة الأدمن ----
     if (unlocked && localStream) {
       if (m.type === 'join') return adminOffer(m.from);
       if (m.to === myId && m.type === 'answer') {
@@ -203,23 +260,29 @@ ch.on('broadcast', { event: 'signal' }, async ({ payload: m }) => {
         return;
       }
     }
-    // ---- جهة المشاهد ----
     if (m.to === myId && m.type === 'offer') return viewerAnswer(m);
     if (m.to === myId && m.type === 'ice' && viewerPc) await viewerPc.addIceCandidate(m.candidate);
   } catch (e) { console.warn('signal error', e); }
 }).subscribe(s => { if (s === 'SUBSCRIBED') render(); });
 
-/* المشاهد يطلب الستريم */
 function requestStream(){ if (!unlocked || !localStream) send({ type: 'join', from: myId }); }
 
 async function viewerAnswer(m){
   closeViewerPc();
   viewerPc = new RTCPeerConnection(RTC_CONFIG);
-  viewerPc.ontrack = e => {
-    const vid = $('vid');
+  viewerPc.ontrack = async e => {
     vid.srcObject = e.streams[0];
     vid.style.display = 'block'; $('empty').style.display = 'none';
-    vid.play().catch(()=>{});
+    shield.style.display = 'block';
+    vid.muted = false;
+    try {
+      await vid.play();
+      unmuteBtn.style.display = 'none';
+    } catch {
+      vid.muted = true;
+      await vid.play().catch(()=>{});
+      unmuteBtn.style.display = 'block';
+    }
   };
   viewerPc.onicecandidate = e => e.candidate && send({ type:'ice', from: myId, to: m.from, candidate: e.candidate });
   await viewerPc.setRemoteDescription(m.sdp);
@@ -229,7 +292,6 @@ async function viewerAnswer(m){
 }
 function closeViewerPc(){ if (viewerPc){ viewerPc.close(); viewerPc = null; } }
 
-/* الأدمن يرسل عرض لكل مشاهد */
 async function adminOffer(viewerId){
   if (peers.has(viewerId)) { peers.get(viewerId).close(); peers.delete(viewerId); }
   const pc = new RTCPeerConnection(RTC_CONFIG);
@@ -278,7 +340,10 @@ $('btnVideoUrl').onclick = async () => {
   const url = $('videoUrl').value.trim();
   if (!url) return toast('اكتب رابط الفيديو');
   stopScreen();
-  await setState({ mode:'video', video_url:url });
+  if (await setState({ mode:'video', video_url:url })) {
+    state.mode = 'video'; state.video_url = url;
+    render();
+  }
 };
 
 $('btnVideoUpload').onclick = async () => {
@@ -290,13 +355,22 @@ $('btnVideoUpload').onclick = async () => {
   if (error) return toast('خطأ بالرفع: ' + error.message);
   const { data } = sb.storage.from('broadcast-videos').getPublicUrl(path);
   stopScreen();
-  await setState({ mode:'video', video_url:data.publicUrl });
-  toast('تم');
+  if (await setState({ mode:'video', video_url:data.publicUrl })) {
+    state.mode = 'video'; state.video_url = data.publicUrl;
+    render();
+    toast('تم التشغيل');
+  }
 };
 
 $('btnTitle').onclick = async () => { if (await setState({ title: $('titleInput').value.trim() || null })) toast('تم الحفظ'); };
 
-$('btnStop').onclick = async () => { stopScreen(); await setState({ mode:'none', video_url:null }); };
+$('btnStop').onclick = async () => {
+  stopScreen();
+  if (await setState({ mode:'none', video_url:null })) {
+    state.mode = 'none'; state.video_url = null;
+    render();
+  }
+};
 
 /* ---------- دخول الإدارة بالرمز ---------- */
 $('btnAdmin').onclick = () => {
